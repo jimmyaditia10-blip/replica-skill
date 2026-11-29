@@ -1,9 +1,9 @@
 type Req = { method?: string; body?: unknown; headers?: Record<string,string|undefined> };
-type Res = { status: (code:number)=>Res; json: (body:unknown)=>void; setHeader: (name:string,value:string)=>void };
+type Res = { status: (code:number)=>Res; json: (body:unknown)=>void; setHeader: (name:string,value:string)=>void };\nconst rateBuckets = new Map<string,{ started:number; count:number }>();
 
 export default async function handler(req:Req,res:Res) {
   if (req.method !== "POST") return res.status(405).json({ error:"METHOD_NOT_ALLOWED" });
-  const origin = req.headers?.origin;
+  const forwarded = req.headers?.["x-forwarded-for"] || "unknown";\n  const clientIp = String(forwarded).split(",")[0].trim();\n  const now = Date.now();\n  const bucket = rateBuckets.get(clientIp);\n  if (!bucket || now - bucket.started > 60_000) rateBuckets.set(clientIp,{started:now,count:1});\n  else if (bucket.count >= 20) return res.status(429).json({ error:"RATE_LIMITED", message:"Batas permintaan sementara tercapai. Coba lagi sebentar." });\n  else bucket.count += 1;\n  const origin = req.headers?.origin;
   const host = req.headers?.host;
   if (origin && host) {
     try { if (new URL(origin).host !== host) return res.status(403).json({ error:"ORIGIN_NOT_ALLOWED" }); }
