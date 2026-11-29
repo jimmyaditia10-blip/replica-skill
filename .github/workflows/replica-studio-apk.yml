@@ -1,6 +1,9 @@
 name: Replica Studio Android APK
 on:
   workflow_dispatch:
+  push:
+    branches: [replica-studio-app]
+    paths: ["studio-app/**", ".github/workflows/replica-studio-apk.yml"]
 permissions:
   contents: read
 jobs:
