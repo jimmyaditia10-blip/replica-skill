@@ -1,3 +1,4 @@
+declare const process: { env: Record<string, string | undefined> };
 import { SKILLS } from "./skills";
 
 type Req = { method?: string; body?: unknown; headers?: Record<string, string | undefined> };
