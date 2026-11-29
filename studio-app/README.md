@@ -58,3 +58,6 @@ Pelajari fungsi, pola interaksi, dan alur yang dapat diakses secara sah. Jangan 
 ## Source
 
 Workflow dan utilitas dari Replica Skill tetap berada di root repository. Aplikasi Android/web ini berada di `studio-app/`.
+
+
+The GitHub Actions web build runs on pushes to `replica-studio-app` and pull requests targeting `main`.
