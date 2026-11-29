@@ -4,7 +4,7 @@ on:
     branches: [replica-studio-app]
     paths: ["studio-app/**"]
   pull_request:
-    branches: [replica-studio-app]
+    branches: [main]
     paths: ["studio-app/**"]
   workflow_dispatch:
 permissions:
