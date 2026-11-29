@@ -1,5 +1,5 @@
 declare const process: { env: Record<string, string | undefined> };
-import { SKILLS } from "./skills";
+import { SKILLS } from "./skills.js";
 
 type Req = { method?: string; body?: unknown; headers?: Record<string, string | undefined> };
 type Res = { status: (code: number) => Res; json: (body: unknown) => void; setHeader: (name: string, value: string) => void };
