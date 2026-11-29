@@ -216,3 +216,8 @@ Made by Jake Schincariol, [opusjake.ai](https://opusjake.ai). Siblings:
 ## License
 
 MIT. Take it, change it, ship it.
+
+
+## Android / Web app adaptation
+
+The original eleven Claude skills remain available at the repository root. A separate mobile-first app adaptation is being developed in [studio-app](studio-app/README.md). It provides a project dashboard and guided 11-module workflow; see its README for PWA setup, server-side AI configuration, and Android APK build instructions. The current app's demo drafts are clearly labeled and are not AI-generated.
