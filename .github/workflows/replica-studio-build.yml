@@ -1,0 +1,31 @@
+name: Replica Studio web build
+on:
+  push:
+    branches: [replica-studio-app]
+    paths: ["studio-app/**"]
+  pull_request:
+    branches: [main]
+    paths: ["studio-app/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: studio-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: studio-app/package.json
+      - run: npm install
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: replica-studio-web-dist
+          path: studio-app/dist/
+          if-no-files-found: error

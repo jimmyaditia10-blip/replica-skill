@@ -1,0 +1,42 @@
+name: Replica Studio Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [replica-studio-app]
+    paths: ["studio-app/**", ".github/workflows/replica-studio-apk.yml"]
+  pull_request:
+    branches: [main]
+    paths: ["studio-app/**", ".github/workflows/replica-studio-apk.yml"]
+permissions:
+  contents: read
+jobs:
+  android-debug-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: studio-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: studio-app/package.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
+      - name: Install Android SDK packages
+        run: "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      - run: npm install
+      - run: npm run build
+      - run: npx cap add android
+      - run: npx cap sync android
+      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: replica-studio-debug-apk
+          path: studio-app/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
