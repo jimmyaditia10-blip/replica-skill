@@ -7,13 +7,21 @@ const rateBuckets = new Map<string, { started: number; count: number }>();
 const allowedModules = new Set(Object.keys(SKILLS));
 
 export default async function handler(req: Req, res: Res) {
-  if (req.method !== "POST") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
   const origin = req.headers?.origin;
   const host = req.headers?.host;
-  if (origin && host) {
-    try { if (new URL(origin).host !== host) return res.status(403).json({ error: "ORIGIN_NOT_ALLOWED" }); }
-    catch { return res.status(403).json({ error: "ORIGIN_NOT_ALLOWED" }); }
+  const nativeOrigins = new Set(["http://localhost", "https://localhost", "capacitor://localhost", "ionic://localhost"]);
+  if (origin) {
+    try {
+      const parsedOrigin = new URL(origin);
+      if (parsedOrigin.host !== host && !nativeOrigins.has(origin)) return res.status(403).json({ error: "ORIGIN_NOT_ALLOWED" });
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+    } catch { return res.status(403).json({ error: "ORIGIN_NOT_ALLOWED" }); }
   }
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  if (req.method === "OPTIONS") return res.status(204).json({});
+  if (req.method !== "POST") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
   const ip = String(req.headers?.["x-forwarded-for"] || "unknown").split(",")[0].trim();
   const now = Date.now();
   const bucket = rateBuckets.get(ip);
