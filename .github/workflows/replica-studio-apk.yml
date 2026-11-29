@@ -4,6 +4,9 @@ on:
   push:
     branches: [replica-studio-app]
     paths: ["studio-app/**", ".github/workflows/replica-studio-apk.yml"]
+  pull_request:
+    branches: [main]
+    paths: ["studio-app/**", ".github/workflows/replica-studio-apk.yml"]
 permissions:
   contents: read
 jobs:
