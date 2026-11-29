@@ -1,17 +1,36 @@
 # Replica Studio AI
 
-Aplikasi mobile-first untuk merencanakan dan membangun ulang fungsi serta alur UX aplikasi secara clean-room. Proyek ini mengadaptasi alur dari [Replica Skill](https://github.com/Jakeschincariol/replica-skill) (MIT); bukan salinan source proprietary dari aplikasi target.
+Aplikasi mobile-first untuk menjalankan workflow 11 Replica Skill dalam satu workspace. Spesifikasi lengkap dari masing-masing `SKILL.md` dibundel ke backend server-side agar setiap modul memakai instruksi aslinya, bukan sekadar prompt ringkas.
 
-## Status
+## Status terverifikasi
 
-- MVP UI: dashboard proyek, 11 modul, penyimpanan lokal, lampiran, ekspor JSON.
-- Mode saat ini: **Demo**. Output demo diberi label dan bukan hasil AI.
-- Integrasi provider AI server-side dan penyimpanan cloud belum diaktifkan.
-- PWA dan konfigurasi Capacitor disiapkan; APK belum dibangun atau diuji.
+- 11 modul tersedia: Recon, Architect, Design, Build, Backend, Test, Diff, Entrepreneur, Brand, Launch, Deploy.
+- Backend AI memilih spesifikasi skill berdasarkan modul, menyertakan konteks output modul lain, dan meminta hasil sesuai bagian Output pada skill.
+- Draft dapat diedit, tersimpan di localStorage, dan diekspor sebagai JSON.
+- TypeScript check dan Vite production build berhasil pada GitHub Actions.
+- Integrasi AI runtime belum bisa dinyatakan lulus sebelum aplikasi di-deploy dan API key provider dikonfigurasi.
+- APK Android belum dinyatakan berhasil sampai workflow APK menghasilkan artifact dan APK diuji pada perangkat.
+
+## Konfigurasi AI
+
+Deploy dengan root directory `studio-app` pada Vercel, lalu isi Environment Variables:
+
+- `AI_PROVIDER`: `openai` atau `openrouter`
+- `AI_MODEL`: model yang tersedia pada provider (opsional; ada default)
+- `OPENAI_API_KEY`: wajib jika provider `openai`
+- `OPENROUTER_API_KEY`: wajib jika provider `openrouter`
+
+Jangan masukkan API key ke browser, repository, atau localStorage. Endpoint `/api/ai` menolak modul yang tidak dikenal, membatasi ukuran input, memeriksa Origin, dan memiliki rate limit in-memory best-effort. Belum ada autentikasi pengguna atau rate limit persisten; jangan buka endpoint publik untuk penggunaan produksi tanpa pengamanan tambahan.
+
+## Batas kemampuan yang harus diketahui
+
+AI menghasilkan draft dan instruksi kerja berdasarkan skill. AI tidak otomatis menjalankan browser, mengakses akun pengguna, menjalankan command di repo, mengunggah file, menjalankan Playwright, membuat screenshot, mengubah DNS, atau menerbitkan aplikasi. Jika sebuah skill memerlukan bukti atau alat yang belum tersedia, hasil harus menandainya sebagai NEEDS INPUT / BLOCKED, bukan mengarang bahwa langkah tersebut sudah dilakukan.
+
+Lampiran di UI saat ini baru mencatat nama dan ukuran file; konten file belum dikirim ke AI. Untuk Recon, Design, Test, Diff, dan skill lain yang membutuhkan screenshot/dokumen, masukkan temuan relevan sebagai teks sampai upload dan parsing file diimplementasikan.
 
 ## Jalankan lokal
 
-Node.js 22+ disarankan.
+Node.js 22+:
 
 ```sh
 npm install
@@ -25,13 +44,9 @@ npm run build
 npm run preview
 ```
 
-## Pasang sebagai PWA
-
-Deploy folder `dist/` ke hosting HTTPS. Buka URL di Chrome Android, lalu pilih **Install app / Add to Home screen**. Manifest tersedia di `public/manifest.webmanifest`.
-
 ## Build APK Android
 
-Perlu Android Studio, Android SDK, JDK 17+, dan Node.js.
+Perlu Android Studio, Android SDK, JDK 17+, dan Node.js:
 
 ```sh
 npm install
@@ -41,15 +56,7 @@ npx cap sync android
 npx cap open android
 ```
 
-Di Android Studio pilih **Build > Build Bundle(s) / APK(s) > Build APK(s)**. File APK debug biasanya berada di `android/app/build/outputs/apk/debug/`.
-
-## GitHub Actions
-
-Workflow `.github/workflows/build.yml` menjalankan TypeScript check dan Vite build. APK Android belum dihasilkan oleh workflow awal ini.
-
-## Keamanan AI
-
-Jangan menaruh API key provider di frontend, repository, atau localStorage. Integrasi AI harus melewati backend/serverless function yang membaca secret dari environment (mis. `OPENAI_API_KEY`). Sampai backend tersebut disiapkan, aplikasi menampilkan mode demo secara eksplisit.
+Di Android Studio pilih **Build > Build Bundle(s) / APK(s) > Build APK(s)**. GitHub Actions juga menyediakan workflow manual untuk APK debug.
 
 ## Clean-room rules
 
@@ -57,7 +64,4 @@ Pelajari fungsi, pola interaksi, dan alur yang dapat diakses secara sah. Jangan 
 
 ## Source
 
-Workflow dan utilitas dari Replica Skill tetap berada di root repository. Aplikasi Android/web ini berada di `studio-app/`.
-
-
-The GitHub Actions web build runs on pushes to `replica-studio-app` and pull requests targeting `main`.
+Workflow asli Replica Skill tetap berada di root repository. Aplikasi web/Android berada di `studio-app/`.
