@@ -16,13 +16,13 @@ android {
         versionName = "0.2.0"
     }
     buildFeatures { compose = true }
-chaquopy { defaultConfig { version = "3.11" } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
 }
+chaquopy { defaultConfig { version = "3.11" } }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.10.0")
