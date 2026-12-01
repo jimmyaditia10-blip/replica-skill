@@ -348,12 +348,18 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
             try {
                 val answer = withContext(Dispatchers.IO) {
                     val agent = agents.first { it.id == selected }
-                    val skillUrl = "https://raw.githubusercontent.com/jimmyaditia10-blip/replica-skill/main/${agent.id}/SKILL.md"
                     val client = OkHttpClient.Builder().connectTimeout(25,TimeUnit.SECONDS).readTimeout(120,TimeUnit.SECONDS).build()
-                    val skillRequest = Request.Builder().url(skillUrl).get().build()
-                    val skillText = client.newCall(skillRequest).execute().use { r ->
-                        if (!r.isSuccessful) throw IllegalStateException("Gagal memuat skill ${agent.id}: HTTP ${r.code}")
-                        r.body?.string().orEmpty()
+                    // Local mode must work without network access. Only provider mode fetches
+                    // the full remote SKILL.md; local mode uses the bundled agent description.
+                    val skillText = if (useLocal) {
+                        agent.summary + "\\n\\nBantu pengguna menyelesaikan tugas langkah demi langkah. Berikan jawaban konkret, jangan mengarang hasil eksekusi, dan jelaskan jika tugas memerlukan data atau tool yang tidak tersedia."
+                    } else {
+                        val skillUrl = "https://raw.githubusercontent.com/jimmyaditia10-blip/replica-skill/main/${agent.id}/SKILL.md"
+                        val skillRequest = Request.Builder().url(skillUrl).get().build()
+                        client.newCall(skillRequest).execute().use { r ->
+                            if (!r.isSuccessful) throw IllegalStateException("Gagal memuat skill ${agent.id}: HTTP ${r.code}")
+                            r.body?.string().orEmpty()
+                        }
                     }
                     val system = "You are the ${agent.title} agent in Replica Skill. Follow this skill specification carefully.\n\n${skillText}\n\nYou have six executable local tools: contrast_check, parity_score, listing_lint, brand_sweep, reviews_analyze, screenshot_diff. Use them when the user supplies the required input. Never fabricate results. If a tool needs files or data not supplied, ask for them rather than pretending. The six utilities are the original repository scripts. Respond in Indonesian unless asked otherwise. Respect clean-room rules: do not copy proprietary code, branding, private APIs, or assets."
                     if (useLocal) {
