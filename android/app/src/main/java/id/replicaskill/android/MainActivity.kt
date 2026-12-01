@@ -41,6 +41,59 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+private fun appendMarkdownInline(builder: androidx.compose.ui.text.AnnotatedString.Builder, line: String) {
+    val pattern = Regex("(\\*\\*[^*]+\\*\\*|\`[^\`]+\`|\\*[^*]+\\*)")
+    var cursor = 0
+    pattern.findAll(line).forEach { match ->
+        builder.append(line.substring(cursor, match.range.first))
+        val token = match.value
+        when {
+            token.startsWith("**") -> {
+                builder.pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
+                builder.append(token.removeSurrounding("**")); builder.pop()
+            }
+            token.startsWith("\`") -> {
+                builder.pushStyle(androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, background = androidx.compose.ui.graphics.Color(0xFF303942)))
+                builder.append(token.removeSurrounding("\`")); builder.pop()
+            }
+            token.startsWith("*") -> {
+                builder.pushStyle(androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
+                builder.append(token.removeSurrounding("*")); builder.pop()
+            }
+        }
+        cursor = match.range.last + 1
+    }
+    builder.append(line.substring(cursor))
+}
+
+private fun markdownText(source: String): androidx.compose.ui.text.AnnotatedString =
+    androidx.compose.ui.text.buildAnnotatedString {
+        var inCode = false
+        val lines = source.lines()
+        lines.forEachIndexed { index, raw ->
+            val line = raw.trimEnd()
+            if (line.trimStart().startsWith("\`\`\`")) {
+                inCode = !inCode
+            } else if (inCode) {
+                pushStyle(androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, background = androidx.compose.ui.graphics.Color(0xFF202A32)))
+                append(line); pop()
+            } else {
+                val heading = Regex("^(#{1,3})\\s+(.+)$").find(line)
+                when {
+                    heading != null -> {
+                        pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
+                        append(heading.groupValues[2]); pop()
+                    }
+                    line.startsWith("- ") || line.startsWith("* ") -> {
+                        append("• "); appendMarkdownInline(this, line.drop(2))
+                    }
+                    else -> appendMarkdownInline(this, line)
+                }
+            }
+            if (index < lines.lastIndex) append("\n")
+        }
+    }
+
 private data class Msg(
     val role: String,
     val content: String,
@@ -369,7 +422,7 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
                             Text(when { isUser -> "Kamu"; isTool -> "HASIL TOOL · " + (m.toolName ?: "Tool"); else -> "REPLICA AI" },
                                 color=if(isTool) Color(0xFFB8E6A3) else Color(0xFF9CC7FF),fontSize=10.sp,fontWeight=FontWeight.Bold)
                             Spacer(Modifier.height(6.dp))
-                            Text(if(isTool) m.content else if(m.content.isBlank() && m.toolCalls != null) "Sedang menjalankan tool…" else m.content,
+                            Text(text = markdownText(if(isTool) m.content else if(m.content.isBlank() && m.toolCalls != null) "Sedang menjalankan tool…" else m.content),
                                 color=Color.White,fontSize=14.sp,lineHeight=21.sp)
                         }
                     }
