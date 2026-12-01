@@ -150,6 +150,80 @@ private fun stringProp(description: String) = JSONObject().put("type","string").
 private fun arrayProp(description: String) = JSONObject().put("type","array")
     .put("description",description).put("items",JSONObject().put("type","string"))
 
+private fun pluginToolSpec(name: String, description: String, properties: JSONObject, required: List<String>) =
+    JSONObject().put("type","function").put("function", JSONObject().put("name",name).put("description",description)
+        .put("parameters",JSONObject().put("type","object").put("properties",properties).put("required",JSONArray(required)).put("additionalProperties",false)))
+
+private fun pluginTools(): JSONArray {
+    val tools = JSONArray()
+    tools.put(pluginToolSpec("web_search","Search public web using DuckDuckGo instant answers.",JSONObject().put("query",stringProp("Search query")),listOf("query")))
+    tools.put(pluginToolSpec("read_url","Read text from a public HTTP or HTTPS webpage.",JSONObject().put("url",stringProp("Public webpage URL")),listOf("url")))
+    tools.put(pluginToolSpec("github_repo","Read metadata and README from a public GitHub repository.",JSONObject().put("repository",stringProp("owner/repository")),listOf("repository")))
+    tools.put(pluginToolSpec("current_datetime","Get current device date, time, and timezone.",JSONObject(),emptyList()))
+    return tools
+}
+
+private fun runPluginTool(name: String, args: JSONObject, client: OkHttpClient): String {
+    fun get(url: String): String {
+        val request = Request.Builder().url(url).header("User-Agent","ReplicaSkill-Android").get().build()
+        return client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw IllegalStateException("Plugin HTTP " + response.code + ": " + body.take(800))
+            body.take(18000)
+        }
+    }
+    return when (name) {
+        "current_datetime" -> JSONObject().put("iso",java.time.OffsetDateTime.now().toString()).put("timezone",java.time.ZoneId.systemDefault().id).toString()
+        "web_search" -> {
+            val query = java.net.URLEncoder.encode(args.getString("query"),"UTF-8")
+            val data = JSONObject(get("https://api.duckduckgo.com/?q=" + query + "&format=json&no_html=1&skip_disambig=1"))
+            val related = JSONArray()
+            fun collect(items: JSONArray) {
+                for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    if (item.has("Text")) related.put(JSONObject().put("text",item.optString("Text")).put("url",item.optString("FirstURL")))
+                    item.optJSONArray("Topics")?.let { collect(it) }
+                }
+            }
+            collect(data.optJSONArray("RelatedTopics") ?: JSONArray())
+            JSONObject().put("query",args.getString("query")).put("abstract",data.optString("AbstractText"))
+                .put("abstract_url",data.optString("AbstractURL")).put("related_topics",related)
+                .put("source","DuckDuckGo Instant Answer API").toString()
+        }
+        "read_url" -> {
+            val raw = args.getString("url")
+            val uri = android.net.Uri.parse(raw)
+            val scheme = uri.scheme?.lowercase()
+            val host = uri.host?.lowercase().orEmpty()
+            if (scheme !in listOf("http","https") || host.isBlank() || host == "localhost" ||
+                host.endsWith(".localhost") || host.endsWith(".local") || host == "127.0.0.1" ||
+                host == "::1" || host.startsWith("10.") || host.startsWith("192.168.") ||
+                host.startsWith("169.254.") || Regex("^172\\.(1[6-9]|2[0-9]|3[01])\\.").containsMatchIn(host)) {
+                throw IllegalArgumentException("Hanya URL publik HTTP/HTTPS yang diizinkan.")
+            }
+            val html = get(raw)
+            val plain = html.replace(Regex("(?is)<script[^>]*>.*?</script>|<style[^>]*>.*?</style>")," ")
+                .replace(Regex("<[^>]+>")," ").replace("&nbsp;"," ").replace("&amp;","&")
+                .replace("&quot;","\"").replace("&#39;","'").replace(Regex("\\s+")," ").trim()
+            JSONObject().put("url",raw).put("text",plain.take(14000)).toString()
+        }
+        "github_repo" -> {
+            val repo = args.getString("repository").trim()
+            if (!Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(repo))
+                throw IllegalArgumentException("Format repositori harus owner/repository.")
+            val meta = JSONObject(get("https://api.github.com/repos/" + repo))
+            val readme = try {
+                val r = JSONObject(get("https://api.github.com/repos/" + repo + "/readme"))
+                String(android.util.Base64.decode(r.optString("content").replace("\n",""),android.util.Base64.DEFAULT),Charsets.UTF_8).take(12000)
+            } catch (_: Throwable) { "README tidak tersedia atau tidak dapat dibaca." }
+            JSONObject().put("name",meta.optString("full_name")).put("description",meta.optString("description"))
+                .put("html_url",meta.optString("html_url")).put("default_branch",meta.optString("default_branch"))
+                .put("stars",meta.optInt("stargazers_count")).put("readme",readme).toString()
+        }
+        else -> throw IllegalArgumentException("Plugin tidak dikenal: " + name)
+    }
+}
+
 private fun replicaTools(): JSONArray {
     val tools = JSONArray()
     tools.put(toolSpec("contrast_check","Run the official WCAG contrast checker on design tokens JSON.",
@@ -281,11 +355,14 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
                         }
                         history.put(item)
                     }
+                    val availableTools = replicaTools()
+                    val extraTools = pluginTools()
+                    for (i in 0 until extraTools.length()) availableTools.put(extraTools.getJSONObject(i))
                     var finalText = ""
                     var rounds = 0
                     while (rounds < 5) {
                         val body = JSONObject().put("model",model).put("messages",history)
-                            .put("temperature",0.25).put("tools",replicaTools()).put("tool_choice","auto")
+                            .put("temperature",0.25).put("tools",availableTools).put("tool_choice","auto")
                         val req = Request.Builder().url(endpoint).header("Authorization","Bearer $apiKey")
                             .header("Content-Type","application/json")
                             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
@@ -318,10 +395,14 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
                                 args.put("clone_png_base64", attachedClone)
                             }
                             val toolResult = try {
-                                Python.getInstance().getModule("replica_tools")
-                                    .callAttr("run_tool",toolName,args.toString()).toString()
+                                if (toolName in listOf("web_search","read_url","github_repo","current_datetime")) {
+                                    runPluginTool(toolName,args,client)
+                                } else {
+                                    Python.getInstance().getModule("replica_tools")
+                                        .callAttr("run_tool",toolName,args.toString()).toString()
+                                }
                             } catch (t: Throwable) {
-                                JSONObject().put("error",t.message ?: "Tool gagal dijalankan").toString()
+                                JSONObject().put("error",t.message ?: "Plugin gagal dijalankan").toString()
                             }
                             history.put(JSONObject().put("role","tool").put("tool_call_id",callId)
                                 .put("name",toolName).put("content",toolResult))
