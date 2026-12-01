@@ -200,7 +200,7 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
                             }
                             history.put(JSONObject().put("role","tool").put("tool_call_id",callId)
                                 .put("name",toolName).put("content",toolResult))
-                            messages.add(Msg("tool",toolName + "\n" + toolResult,toolCallId=callId,toolName=toolName))
+                            messages.add(Msg("tool",toolResult,toolCallId=callId,toolName=toolName))
                         }
                         rounds++
                     }
@@ -269,7 +269,7 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
                         Text(when { isUser -> "Kamu"; isTool -> "Tool dijalankan"; else -> "Replica AI" },
                             color=if(isTool) Color(0xFFB8E6A3) else Color(0xFF9CC7FF),fontSize=11.sp,fontWeight=FontWeight.Bold)
                         Spacer(Modifier.height(5.dp))
-                        Text(m.content,color=Color.White,fontSize=13.sp,lineHeight=18.sp)
+                        Text(if(isTool) (m.toolName ?: "Tool") + "\n" + m.content else if(m.content.isBlank() && m.toolCalls != null) "Menjalankan tool…" else m.content,color=Color.White,fontSize=13.sp,lineHeight=18.sp)
                     }
                 }
                 if(busy) item { Text("Agent sedang bekerja / menjalankan tool…",color=Color.LightGray) }
