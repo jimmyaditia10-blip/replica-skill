@@ -290,6 +290,7 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
     var model by remember { mutableStateOf(read("model","")) }
     var apiKey by remember { mutableStateOf(read("key","")) }
     var error by remember { mutableStateOf("") }
+    val context = LocalContext.current
     val localEngine = remember(context) { LocalAiEngine(context) }
     var modelInstalled by remember { mutableStateOf(localEngine.isModelInstalled) }
     var modelDownloading by remember { mutableStateOf(false) }
@@ -304,7 +305,6 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
     }
     var originalPng by remember { mutableStateOf("") }
     var clonePng by remember { mutableStateOf("") }
-    val context = LocalContext.current
 
     fun loadPng(uri: android.net.Uri?, isOriginal: Boolean) {
         if (uri == null) return
@@ -542,7 +542,7 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
         text={ Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text(if (modelInstalled) "Model lokal siap digunakan. Chat berjalan di perangkat tanpa API key dan tanpa biaya layanan." else "Unduh model AI lokal Qwen3 0.6B INT8 (sekitar 586 MB). Model disimpan di penyimpanan internal aplikasi; siapkan ruang kosong minimal 1 GB.",fontSize=12.sp)
             if (modelDownloading) {
-                LinearProgressIndicator(progress={modelProgress},modifier=Modifier.fillMaxWidth())
+                LinearProgressIndicator(progress=modelProgress,modifier=Modifier.fillMaxWidth())
                 Text("Mengunduh model: ${(modelProgress*100).toInt()}%",fontSize=11.sp,color=Color.Gray)
             } else if (!modelInstalled) {
                 Button(onClick={
