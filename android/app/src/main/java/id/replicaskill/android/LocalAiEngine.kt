@@ -23,6 +23,7 @@ class LocalAiEngine(context: Context) {
     private val worker = Executors.newSingleThreadExecutor()
     private var engine: Engine? = null
     private var conversation: Conversation? = null
+    private var activeSystemInstruction: String? = null
     private val modelFile = File(appContext.filesDir, MODEL_FILE)
 
     val isModelInstalled: Boolean get() = modelFile.exists() && modelFile.length() > MIN_MODEL_BYTES
@@ -30,8 +31,12 @@ class LocalAiEngine(context: Context) {
 
     suspend fun load(systemInstruction: String = DEFAULT_SYSTEM): Unit = withContext(Dispatchers.IO) {
         worker.submit<Unit> {
-            if (engine != null && conversation != null) return@submit
-            val created = Engine(
+            if (engine != null && conversation != null && activeSystemInstruction == systemInstruction) return@submit
+            if (conversation != null && activeSystemInstruction != systemInstruction) {
+                conversation?.close()
+                conversation = null
+            }
+            val created = engine ?: Engine(
                 EngineConfig(
                     modelPath = modelFile.absolutePath,
                     backend = Backend.CPU(),
@@ -48,6 +53,7 @@ class LocalAiEngine(context: Context) {
                 )
                 engine = created
                 conversation = chat
+                activeSystemInstruction = systemInstruction
             } catch (t: Throwable) {
                 // Do not close an Engine whose initialize() failed.
                 throw t
@@ -69,6 +75,7 @@ class LocalAiEngine(context: Context) {
         worker.submit<Unit> {
             conversation?.close()
             conversation = null
+            activeSystemInstruction = null
             engine?.close()
             engine = null
         }.get()
