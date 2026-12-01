@@ -9,80 +9,82 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.SamplerConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.Executors
 
 /**
- * Single-owner local inference runtime. All engine and conversation operations
- * are serialized on one worker thread, as required by LiteRT-LM.
+ * LiteRT-LM runtime. Engine and Conversation are confined to one dispatcher.
+ * Engine.initialize() is called exactly once; changing agents only recreates
+ * the Conversation and never reinitializes the already-running Engine.
  */
 class LocalAiEngine(context: Context) {
     private val appContext = context.applicationContext
-    private val worker = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "replica-litert").apply { isDaemon = true }
+    }
+    private val dispatcher = executor.asCoroutineDispatcher()
     private var engine: Engine? = null
     private var conversation: Conversation? = null
     private var activeSystemInstruction: String? = null
     private val modelFile = File(appContext.filesDir, MODEL_FILE)
 
-    val isModelInstalled: Boolean get() = modelFile.exists() && modelFile.length() > MIN_MODEL_BYTES
+    val isModelInstalled: Boolean
+        get() = modelFile.exists() && modelFile.length() > MIN_MODEL_BYTES
     val modelPath: String get() = modelFile.absolutePath
 
-    suspend fun load(systemInstruction: String = DEFAULT_SYSTEM): Unit = withContext(Dispatchers.IO) {
-        worker.submit<Unit> {
-            if (engine != null && conversation != null && activeSystemInstruction == systemInstruction) return@submit
-            if (conversation != null && activeSystemInstruction != systemInstruction) {
-                conversation?.close()
-                conversation = null
-            }
-            val created = engine ?: Engine(
+    suspend fun load(systemInstruction: String = DEFAULT_SYSTEM) = withContext(dispatcher) {
+        if (engine != null && conversation != null && activeSystemInstruction == systemInstruction) {
+            return@withContext
+        }
+
+        conversation?.close()
+        conversation = null
+        activeSystemInstruction = null
+
+        var currentEngine = engine
+        if (currentEngine == null) {
+            currentEngine = Engine(
                 EngineConfig(
                     modelPath = modelFile.absolutePath,
                     backend = Backend.CPU(),
                     cacheDir = appContext.cacheDir.absolutePath
                 )
             )
-            try {
-                created.initialize()
-                val chat = created.createConversation(
-                    ConversationConfig(
-                        systemInstruction = Contents.of(systemInstruction),
-                        samplerConfig = SamplerConfig(topK = 40, topP = 0.9, temperature = 0.7)
-                    )
-                )
-                engine = created
-                conversation = chat
-                activeSystemInstruction = systemInstruction
-            } catch (t: Throwable) {
-                // Do not close an Engine whose initialize() failed.
-                throw t
-            }
-        }.get()
+            // Keep the instance only after successful initialization.
+            currentEngine.initialize()
+            engine = currentEngine
+        }
+
+        val newConversation = currentEngine.createConversation(
+            ConversationConfig(
+                systemInstruction = Contents.of(systemInstruction),
+                samplerConfig = SamplerConfig(topK = 40, topP = 0.9, temperature = 0.7)
+            )
+        )
+        conversation = newConversation
+        activeSystemInstruction = systemInstruction
     }
 
-    suspend fun send(text: String, onChunk: (String) -> Unit): Unit = withContext(Dispatchers.IO) {
-        worker.submit<Unit> {
-            val chat = checkNotNull(conversation) { "Model AI belum dimuat." }
-            // The flow is collected on the single owner thread.
-            kotlinx.coroutines.runBlocking {
-                chat.sendMessageAsync(text).collect { chunk -> onChunk(chunk.toString()) }
-            }
-        }.get()
+    suspend fun send(text: String, onChunk: (String) -> Unit) = withContext(dispatcher) {
+        val chat = checkNotNull(conversation) { "Model AI belum dimuat. Muat model terlebih dahulu." }
+        chat.sendMessageAsync(text).collect { chunk ->
+            onChunk(chunk.toString())
+        }
     }
 
-    suspend fun close() = withContext(Dispatchers.IO) {
-        worker.submit<Unit> {
-            conversation?.close()
-            conversation = null
-            activeSystemInstruction = null
-            engine?.close()
-            engine = null
-        }.get()
+    suspend fun close() = withContext(dispatcher) {
+        conversation?.close()
+        conversation = null
+        activeSystemInstruction = null
+        engine?.close()
+        engine = null
     }
 
     fun shutdown() {
-        worker.shutdown()
+        dispatcher.close()
     }
 
     companion object {
