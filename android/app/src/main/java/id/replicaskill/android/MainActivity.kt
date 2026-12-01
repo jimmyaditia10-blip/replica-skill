@@ -1,7 +1,10 @@
 package id.replicaskill.android
 
 import android.os.Bundle
+import android.util.Base64
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -17,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -130,13 +134,43 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
     var model by remember { mutableStateOf(read("model","")) }
     var apiKey by remember { mutableStateOf(read("key","")) }
     var error by remember { mutableStateOf("") }
+    var originalPng by remember { mutableStateOf("") }
+    var clonePng by remember { mutableStateOf("") }
+    val context = LocalContext.current
+
+    fun loadPng(uri: android.net.Uri?, isOriginal: Boolean) {
+        if (uri == null) return
+        try {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw IllegalStateException("File gambar tidak bisa dibaca.")
+            val isPng = bytes.size >= 8 && bytes[0] == 0x89.toByte() &&
+                bytes[1] == 0x50.toByte() && bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
+            if (!isPng) throw IllegalArgumentException("Pilih screenshot PNG. Format JPEG belum didukung tool diff.")
+            val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            if (isOriginal) originalPng = encoded else clonePng = encoded
+            error = ""
+        } catch (t: Throwable) {
+            error = t.message ?: "Gagal membaca screenshot."
+        }
+    }
+    val originalPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
+        loadPng(it, true)
+    }
+    val clonePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
+        loadPng(it, false)
+    }
 
     fun send() {
         val question = prompt.trim()
         if (question.isEmpty() || busy) return
         if (apiKey.isBlank() || model.isBlank()) { settings = true; error = "Isi API key dan model di Pengaturan."; return }
         prompt = ""
-        messages.add(Msg("user", question))
+        val attachedOriginal = originalPng
+        val attachedClone = clonePng
+        val effectiveQuestion = if (attachedOriginal.isNotBlank() && attachedClone.isNotBlank()) {
+            question + "\n\nTwo PNG screenshots are attached in the app UI (original and clone). If relevant, call screenshot_diff; the app will inject the image bytes into the tool call."
+        } else question
+        messages.add(Msg("user", effectiveQuestion))
         busy = true
         error = ""
         scope.launch {
@@ -191,10 +225,17 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
                             val callId = call.getString("id")
                             val fn = call.getJSONObject("function")
                             val toolName = fn.getString("name")
-                            val args = fn.optString("arguments","{}")
+                            val args = JSONObject(fn.optString("arguments","{}"))
+                            if (toolName == "screenshot_diff") {
+                                if (attachedOriginal.isBlank() || attachedClone.isBlank()) {
+                                    throw IllegalStateException("Pilih screenshot PNG Original dan Clone terlebih dahulu.")
+                                }
+                                args.put("original_png_base64", attachedOriginal)
+                                args.put("clone_png_base64", attachedClone)
+                            }
                             val toolResult = try {
                                 Python.getInstance().getModule("replica_tools")
-                                    .callAttr("run_tool",toolName,args).toString()
+                                    .callAttr("run_tool",toolName,args.toString()).toString()
                             } catch (t: Throwable) {
                                 JSONObject().put("error",t.message ?: "Tool gagal dijalankan").toString()
                             }
@@ -236,6 +277,17 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
                     Text("Pilih agent", color = Color.Gray, fontSize = 11.sp)
                 }
                 Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { originalPicker.launch("image/png") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                        Text(if (originalPng.isBlank()) "＋ Original PNG" else "✓ Original", fontSize = 11.sp)
+                    }
+                    OutlinedButton(onClick = { clonePicker.launch("image/png") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                        Text(if (clonePng.isBlank()) "＋ Clone PNG" else "✓ Clone", fontSize = 11.sp)
+                    }
+                    if (originalPng.isNotBlank() || clonePng.isNotBlank()) {
+                        TextButton(onClick = { originalPng = ""; clonePng = "" }) { Text("Hapus", fontSize = 11.sp) }
+                    }
+                }
                 if (error.isNotBlank()) Text(error, color = Color(0xFFFF8A80), fontSize = 11.sp)
                 Row(Modifier.fillMaxWidth().background(Color(0xFF20282F), RoundedCornerShape(22.dp)).padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
