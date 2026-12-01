@@ -1,0 +1,38 @@
+name: Build Replica Skill Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "feature/android-ai-agent" ]
+    paths:
+      - "android/**"
+      - ".github/workflows/android-apk.yml"
+concurrency:
+  group: replica-skill-android-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Test original Replica Skill utilities and Android bridge
+        run: PYTHONPATH=android/app/src/main/python python -m unittest discover -s tests -v
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build debug APK
+        run: gradle --no-daemon -p android :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Replica-Skill-Android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
