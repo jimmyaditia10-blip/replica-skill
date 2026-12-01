@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -148,7 +149,13 @@ class MainActivity : ComponentActivity() {
 private fun ReplicaChat(read: (String,String)->String, write: (String,String)->Unit) {
     val scope = rememberCoroutineScope()
     val messages = remember { mutableStateListOf<Msg>().apply { addAll(restoreMessages(read("chat_history", "[]"))) } }
-    LaunchedEffect(messages.size) { write("chat_history", persistMessages(messages)) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(messages.size) {
+        write("chat_history", persistMessages(messages.takeLast(80)))
+        if (messages.isNotEmpty()) listState.animateScrollToItem(
+            (messages.size - 1 + if (busy) 1 else 0).coerceAtLeast(0)
+        )
+    }
     var prompt by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(read("agent", "replica-recon")) }
     var expanded by remember { mutableStateOf(false) }
@@ -352,7 +359,7 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
                     color=Color(0xFF9CC7FF),fontSize=11.sp)
             }
         } else {
-            LazyColumn(Modifier.fillMaxSize().padding(pad).padding(12.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(pad).padding(12.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 items(messages) { m ->
                     val isUser = m.role == "user"
                     val isTool = m.role == "tool"
