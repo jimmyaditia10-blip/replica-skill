@@ -152,9 +152,7 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
     val listState = rememberLazyListState()
     LaunchedEffect(messages.size) {
         write("chat_history", persistMessages(messages.takeLast(80)))
-        if (messages.isNotEmpty()) listState.animateScrollToItem(
-            (messages.size - 1 + if (busy) 1 else 0).coerceAtLeast(0)
-        )
+        if (messages.isNotEmpty()) listState.animateScrollToItem((messages.size - 1).coerceAtLeast(0))
     }
     var prompt by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(read("agent", "replica-recon")) }
