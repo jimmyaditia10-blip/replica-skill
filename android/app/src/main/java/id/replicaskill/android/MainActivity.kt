@@ -290,6 +290,18 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
     var model by remember { mutableStateOf(read("model","")) }
     var apiKey by remember { mutableStateOf(read("key","")) }
     var error by remember { mutableStateOf("") }
+    val localEngine = remember(context) { LocalAiEngine(context) }
+    var modelInstalled by remember { mutableStateOf(localEngine.isModelInstalled) }
+    var modelDownloading by remember { mutableStateOf(false) }
+    var modelProgress by remember { mutableStateOf(0f) }
+    DisposableEffect(localEngine) {
+        onDispose {
+            scope.launch {
+                try { localEngine.close() } catch (_: Throwable) {}
+                localEngine.shutdown()
+            }
+        }
+    }
     var originalPng by remember { mutableStateOf("") }
     var clonePng by remember { mutableStateOf("") }
     val context = LocalContext.current
@@ -319,7 +331,8 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
     fun send() {
         val question = prompt.trim()
         if (question.isEmpty() || busy) return
-        if (apiKey.isBlank() || model.isBlank()) { settings = true; error = "Isi API key dan model di Pengaturan."; return }
+        val useLocal = modelInstalled && localEngine.isModelInstalled
+        if (!useLocal && (apiKey.isBlank() || model.isBlank())) { settings = true; error = "Unduh model AI lokal gratis atau isi konfigurasi provider."; return }
         prompt = ""
         val attachedOriginal = originalPng
         val attachedClone = clonePng
@@ -343,6 +356,13 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
                         r.body?.string().orEmpty()
                     }
                     val system = "You are the ${agent.title} agent in Replica Skill. Follow this skill specification carefully.\n\n${skillText}\n\nYou have six executable local tools: contrast_check, parity_score, listing_lint, brand_sweep, reviews_analyze, screenshot_diff. Use them when the user supplies the required input. Never fabricate results. If a tool needs files or data not supplied, ask for them rather than pretending. The six utilities are the original repository scripts. Respond in Indonesian unless asked otherwise. Respect clean-room rules: do not copy proprietary code, branding, private APIs, or assets."
+                    if (useLocal) {
+                        val localSystem = "Kamu adalah agent ${agent.title} dari Replica Skill. Ikuti spesifikasi skill berikut. Jangan mengaku menjalankan tool atau plugin karena mode lokal ini belum mendukung eksekusi tool. Jawab bahasa Indonesia, jujur, dan ringkas.\n\n${skillText}"
+                        localEngine.load(localSystem)
+                        val output = StringBuilder()
+                        localEngine.send(question) { chunk -> output.append(chunk) }
+                        return@withContext output.toString().ifBlank { "Model lokal tidak menghasilkan teks. Coba lagi." }
+                    }
                     val history = JSONArray()
                     history.put(JSONObject().put("role","system").put("content",system))
                     conversationSnapshot.takeLast(40).forEach { m ->
@@ -518,16 +538,67 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
         }
     }
 
-    if(settings) AlertDialog(onDismissRequest={settings=false},title={Text("Pengaturan AI provider")},
+    if(settings) AlertDialog(onDismissRequest={settings=false},title={Text("AI gratis di perangkat")},
         text={ Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text(if (modelInstalled) "Model lokal siap digunakan. Chat berjalan di perangkat tanpa API key dan tanpa biaya layanan." else "Unduh model AI lokal Qwen3 0.6B INT8 (sekitar 586 MB). Model disimpan di penyimpanan internal aplikasi; siapkan ruang kosong minimal 1 GB.",fontSize=12.sp)
+            if (modelDownloading) {
+                LinearProgressIndicator(progress={modelProgress},modifier=Modifier.fillMaxWidth())
+                Text("Mengunduh model: ${(modelProgress*100).toInt()}%",fontSize=11.sp,color=Color.Gray)
+            } else if (!modelInstalled) {
+                Button(onClick={
+                    modelDownloading=true; modelProgress=0f; error=""
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                val target=java.io.File(context.filesDir,LocalAiEngine.MODEL_FILE)
+                                val temp=java.io.File(context.filesDir,LocalAiEngine.MODEL_FILE+".download")
+                                val request=Request.Builder().url(LocalAiEngine.MODEL_URL).get().build()
+                                OkHttpClient.Builder().connectTimeout(30,TimeUnit.SECONDS).readTimeout(0,TimeUnit.MILLISECONDS).build()
+                                    .newCall(request).execute().use { response ->
+                                        if (!response.isSuccessful) throw IllegalStateException("Unduhan gagal: HTTP ${response.code}")
+                                        val body=response.body ?: throw IllegalStateException("File model kosong.")
+                                        val total=body.contentLength()
+                                        if (total > 0 && context.filesDir.usableSpace < total + 300L*1024L*1024L)
+                                            throw IllegalStateException("Ruang penyimpanan tidak cukup. Butuh sekitar 1 GB ruang kosong.")
+                                        body.byteStream().use { input ->
+                                            temp.outputStream().buffered().use { output ->
+                                                val buffer=ByteArray(256*1024); var count:Long=0
+                                                while (true) {
+                                                    val n=input.read(buffer); if (n<0) break
+                                                    output.write(buffer,0,n); count+=n
+                                                    if (total > 0 && count % (2L*1024L*1024L) < buffer.size) {
+                                                        val p=(count.toFloat()/total).coerceIn(0f,1f)
+                                                        withContext(Dispatchers.Main) { modelProgress=p }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (temp.length() < LocalAiEngine.MIN_MODEL_BYTES) throw IllegalStateException("Ukuran model tidak valid (${temp.length()} byte).")
+                                        if (target.exists()) target.delete()
+                                        if (!temp.renameTo(target)) throw IllegalStateException("Gagal menyimpan model ke penyimpanan aplikasi.")
+                                    }
+                            }
+                            modelInstalled=localEngine.isModelInstalled
+                            if (!modelInstalled) throw IllegalStateException("Verifikasi model gagal.")
+                        } catch (t:Throwable) {
+                            error=t.message ?: "Unduhan model gagal."
+                            java.io.File(context.filesDir,LocalAiEngine.MODEL_FILE+".download").delete()
+                        } finally { modelDownloading=false }
+                    }
+                },enabled=!modelDownloading,modifier=Modifier.fillMaxWidth()) { Text("Unduh model AI gratis · 586 MB") }
+            } else {
+                Text("Mode aktif: lokal / CPU · tanpa API key",color=Color(0xFF9CC7FF),fontSize=12.sp)
+            }
+            Text("Catatan: model 0.6B lebih kecil daripada ChatGPT. Dalam mode lokal, 11 agent memberi panduan berbasis skill, tetapi 6 tool Python dan 4 plugin online belum dijalankan oleh model lokal.",fontSize=11.sp,color=Color.Gray)
+            Divider()
+            Text("Provider eksternal (opsional)",fontWeight=FontWeight.SemiBold,fontSize=12.sp)
             OutlinedTextField(endpoint,{endpoint=it},label={Text("Chat completions URL")},singleLine=true)
-            OutlinedTextField(model,{model=it},label={Text("Model (harus mendukung tool calling)")},singleLine=true)
-            OutlinedTextField(apiKey,{apiKey=it},label={Text("API key")},singleLine=true,visualTransformation=PasswordVisualTransformation())
-            Text("Gunakan provider OpenAI-compatible yang mendukung function/tool calling. API key disimpan terenkripsi di perangkat.",fontSize=11.sp,color=Color.Gray)
+            OutlinedTextField(model,{model=it},label={Text("Nama model provider")},singleLine=true)
+            OutlinedTextField(apiKey,{apiKey=it},label={Text("API key opsional")},singleLine=true,visualTransformation=PasswordVisualTransformation())
         } },
         confirmButton={TextButton(onClick={
             write("endpoint",endpoint);write("model",model);write("key",apiKey);settings=false
         }){Text("Simpan")}},
-        dismissButton={TextButton(onClick={settings=false}){Text("Batal")}}
+        dismissButton={TextButton(onClick={settings=false}){Text("Tutup")}}
     )
 }
