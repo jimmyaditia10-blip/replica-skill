@@ -18,10 +18,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -33,7 +36,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-private data class Msg(val role: String, val content: String)
+private data class Msg(
+    val role: String,
+    val content: String,
+    val toolCalls: String? = null,
+    val toolCallId: String? = null,
+    val toolName: String? = null
+)
 private data class Agent(val id: String, val title: String, val summary: String)
 
 private val agents = listOf(
@@ -50,6 +59,40 @@ private val agents = listOf(
     Agent("replica-deploy","Deploy","Checklist rilis dan deployment.")
 )
 
+private fun toolSpec(name: String, description: String, properties: JSONObject, required: List<String>) =
+    JSONObject().put("type","function").put("function",
+        JSONObject().put("name",name).put("description",description)
+            .put("parameters",JSONObject().put("type","object").put("properties",properties)
+                .put("required",JSONArray(required)).put("additionalProperties",false)))
+
+private fun stringProp(description: String) = JSONObject().put("type","string").put("description",description)
+private fun arrayProp(description: String) = JSONObject().put("type","array")
+    .put("description",description).put("items",JSONObject().put("type","string"))
+
+private fun replicaTools(): JSONArray {
+    val tools = JSONArray()
+    tools.put(toolSpec("contrast_check","Run the official WCAG contrast checker on design tokens JSON.",
+        JSONObject().put("tokens_json",stringProp("Complete design token JSON including colors and optional pairs.")),listOf("tokens_json")))
+    tools.put(toolSpec("parity_score","Run the official weighted feature-parity scorer on a CSV matrix.",
+        JSONObject().put("features_csv",stringProp("CSV with feature,priority,clone and optional area,original,notes columns.")),listOf("features_csv")))
+    tools.put(toolSpec("listing_lint","Run the official App Store and Google Play listing linter.",
+        JSONObject().put("listing_json",stringProp("Listing JSON with app_store and/or google_play fields."))
+            .put("avoid_names",arrayProp("Original app or company names which must not appear.")),listOf("listing_json")))
+    tools.put(toolSpec("brand_sweep","Run the official brand sweep against source files supplied as relative-path to text map.",
+        JSONObject().put("project_files",JSONObject().put("type","object").put("description","Map of relative file paths to UTF-8 text contents."))
+            .put("avoid_names",arrayProp("Names to search for.")).put("domains",arrayProp("Domains to search for."))
+            .put("colors",arrayProp("Hex colors to search for.")),listOf("project_files","avoid_names")))
+    tools.put(toolSpec("reviews_analyze","Analyze user-supplied, linked reviews with the official review ranking script. Never invent review data.",
+        JSONObject().put("reviews_csv",stringProp("CSV columns: source,url,date,rating,text. Each row must have a real http(s) URL and exact review text."))
+            .put("themes_json",stringProp("Optional custom themes JSON; omit to use the bundled theme set."))
+            .put("months",JSONObject().put("type","integer").put("description","Age threshold for half-weighting old reviews; default 18.")),listOf("reviews_csv")))
+    tools.put(toolSpec("screenshot_diff","Compare two supplied PNG screenshots using the official layout/pixel diff tool. Pass raw PNG bytes as base64.",
+        JSONObject().put("original_png_base64",stringProp("Base64-encoded original PNG screenshot."))
+            .put("clone_png_base64",stringProp("Base64-encoded clone PNG screenshot."))
+            .put("mode",JSONObject().put("type","string").put("enum",JSONArray(listOf("layout","pixel")))),listOf("original_png_base64","clone_png_base64")))
+    return tools
+}
+
 class MainActivity : ComponentActivity() {
     private val prefs by lazy {
         val key = MasterKey.Builder(this).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
@@ -59,6 +102,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!Python.isStarted()) Python.start(AndroidPlatform(this))
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Color(0xFF9CC7FF), background = Color(0xFF101418), surface = Color(0xFF192128)
@@ -106,19 +150,62 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
                         if (!r.isSuccessful) throw IllegalStateException("Gagal memuat skill ${agent.id}: HTTP ${r.code}")
                         r.body?.string().orEmpty()
                     }
+                    val system = "You are the ${agent.title} agent in Replica Skill. Follow this skill specification carefully.\n\n${skillText}\n\nYou have six executable local tools: contrast_check, parity_score, listing_lint, brand_sweep, reviews_analyze, screenshot_diff. Use them when the user supplies the required input. Never fabricate results. If a tool needs files or data not supplied, ask for them rather than pretending. The six utilities are the original repository scripts. Respond in Indonesian unless asked otherwise. Respect clean-room rules: do not copy proprietary code, branding, private APIs, or assets."
                     val history = JSONArray()
-                    history.put(JSONObject().put("role","system").put("content",
-                        "You are the ${agent.title} agent in Replica Skill. Follow this skill specification carefully.\n\n${skillText}\n\nWork safely, use clean-room implementation, do not claim tools ran unless actually executed. Respond in Indonesian unless asked otherwise."))
-                    messages.takeLast(20).forEach { history.put(JSONObject().put("role",it.role).put("content",it.content)) }
-                    val body = JSONObject().put("model",model).put("messages",history).put("temperature",0.3)
-                    val req = Request.Builder().url(endpoint).header("Authorization","Bearer $apiKey")
-                        .header("Content-Type","application/json")
-                        .post(body.toString().toRequestBody("application/json".toMediaType())).build()
-                    client.newCall(req).execute().use { r ->
-                        val raw = r.body?.string().orEmpty()
-                        if (!r.isSuccessful) throw IllegalStateException("Provider HTTP ${r.code}: $raw")
-                        JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
+                    history.put(JSONObject().put("role","system").put("content",system))
+                    messages.takeLast(40).forEach { m ->
+                        val item = JSONObject().put("role",m.role)
+                        if (m.role == "tool") {
+                            item.put("tool_call_id",m.toolCallId).put("name",m.toolName).put("content",m.content)
+                        } else {
+                            item.put("content",m.content)
+                            if (m.toolCalls != null) item.put("tool_calls",JSONArray(m.toolCalls))
+                        }
+                        history.put(item)
                     }
+                    var finalText = ""
+                    var rounds = 0
+                    while (rounds < 5) {
+                        val body = JSONObject().put("model",model).put("messages",history)
+                            .put("temperature",0.25).put("tools",replicaTools()).put("tool_choice","auto")
+                        val req = Request.Builder().url(endpoint).header("Authorization","Bearer $apiKey")
+                            .header("Content-Type","application/json")
+                            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+                        val payload = client.newCall(req).execute().use { r ->
+                            val raw = r.body?.string().orEmpty()
+                            if (!r.isSuccessful) throw IllegalStateException("Provider HTTP ${r.code}: $raw")
+                            JSONObject(raw)
+                        }
+                        val choice = payload.getJSONArray("choices").getJSONObject(0)
+                        val msg = choice.getJSONObject("message")
+                        val calls = msg.optJSONArray("tool_calls")
+                        val contentText = msg.optString("content","")
+                        if (calls == null || calls.length() == 0) {
+                            finalText = contentText.ifBlank { "Model tidak mengirim jawaban teks." }
+                            break
+                        }
+                        history.put(JSONObject().put("role","assistant").put("content",if(contentText.isBlank()) JSONObject.NULL else contentText).put("tool_calls",calls))
+                        if (contentText.isNotBlank()) messages.add(Msg("assistant",contentText))
+                        for (i in 0 until calls.length()) {
+                            val call = calls.getJSONObject(i)
+                            val callId = call.getString("id")
+                            val fn = call.getJSONObject("function")
+                            val toolName = fn.getString("name")
+                            val args = fn.optString("arguments","{}")
+                            val toolResult = try {
+                                Python.getInstance().getModule("replica_tools")
+                                    .callAttr("run_tool",toolName,args).toString()
+                            } catch (t: Throwable) {
+                                JSONObject().put("error",t.message ?: "Tool gagal dijalankan").toString()
+                            }
+                            history.put(JSONObject().put("role","tool").put("tool_call_id",callId)
+                                .put("name",toolName).put("content",toolResult))
+                            messages.add(Msg("tool",toolName + "\n" + toolResult,toolCallId=callId,toolName=toolName))
+                        }
+                        rounds++
+                    }
+                    if (finalText.isBlank()) finalText = "Batas pemanggilan tool tercapai. Lanjutkan dengan instruksi berikutnya."
+                    finalText
                 }
                 messages.add(Msg("assistant", answer))
             } catch (t: Throwable) { error = t.message ?: "Permintaan gagal." }
@@ -130,7 +217,7 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
         topBar = {
             TopAppBar(title = { Column {
                 Text("Replica Skill AI", fontWeight = FontWeight.Bold)
-                Text("11 agent workflows", fontSize = 11.sp, color = Color.LightGray)
+                Text("11 agents · 6 executable tools", fontSize = 11.sp, color = Color.LightGray)
             } }, actions = { IconButton(onClick = { settings = true }) { Icon(Icons.Default.Settings, "Pengaturan") } })
         },
         bottomBar = {
@@ -165,21 +252,27 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
             Column(Modifier.fillMaxSize().padding(pad).padding(22.dp), verticalArrangement=Arrangement.Center, horizontalAlignment=Alignment.CenterHorizontally) {
                 Text("11 AI AGENTS",fontSize=25.sp,fontWeight=FontWeight.Bold,color=Color.White)
                 Spacer(Modifier.height(10.dp))
-                Text("Pilih salah satu workflow Replica Skill, lalu berikan tugas.",color=Color.LightGray)
+                Text("Pilih workflow, lalu berikan tugas. AI dapat memanggil enam utilitas Python asli dari repo.",color=Color.LightGray)
                 Spacer(Modifier.height(16.dp))
                 agents.forEach { Text("• ${it.title} — ${it.summary}",color=Color.Gray,fontSize=12.sp,modifier=Modifier.padding(2.dp)) }
+                Spacer(Modifier.height(12.dp))
+                Text("Tools: contrast · parity · listing · brand sweep · review analyzer · screenshot diff",color=Color(0xFF9CC7FF),fontSize=11.sp)
             }
         } else {
             LazyColumn(Modifier.fillMaxSize().padding(pad).padding(12.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 items(messages) { m ->
                     val isUser = m.role == "user"
-                    Column(Modifier.fillMaxWidth().background(if(isUser) Color(0xFF263B50) else Color(0xFF1B2228),RoundedCornerShape(16.dp)).padding(13.dp)) {
-                        Text(if(isUser) "Kamu" else "Replica AI",color=Color(0xFF9CC7FF),fontSize=11.sp,fontWeight=FontWeight.Bold)
+                    val isTool = m.role == "tool"
+                    Column(Modifier.fillMaxWidth().background(
+                        when { isUser -> Color(0xFF263B50); isTool -> Color(0xFF283329); else -> Color(0xFF1B2228) },
+                        RoundedCornerShape(16.dp)).padding(13.dp)) {
+                        Text(when { isUser -> "Kamu"; isTool -> "Tool dijalankan"; else -> "Replica AI" },
+                            color=if(isTool) Color(0xFFB8E6A3) else Color(0xFF9CC7FF),fontSize=11.sp,fontWeight=FontWeight.Bold)
                         Spacer(Modifier.height(5.dp))
-                        Text(m.content,color=Color.White,fontSize=14.sp,lineHeight=20.sp)
+                        Text(m.content,color=Color.White,fontSize=13.sp,lineHeight=18.sp)
                     }
                 }
-                if(busy) item { Text("Agent sedang bekerja…",color=Color.LightGray) }
+                if(busy) item { Text("Agent sedang bekerja / menjalankan tool…",color=Color.LightGray) }
             }
         }
     }
@@ -187,8 +280,9 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
     if(settings) AlertDialog(onDismissRequest={settings=false},title={Text("Pengaturan AI provider")},
         text={ Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(endpoint,{endpoint=it},label={Text("Chat completions URL")},singleLine=true)
-            OutlinedTextField(model,{model=it},label={Text("Model")},singleLine=true)
-            OutlinedTextField(apiKey,{apiKey=it},label={Text("API key")},singleLine=true)
+            OutlinedTextField(model,{model=it},label={Text("Model (harus mendukung tool calling)")},singleLine=true)
+            OutlinedTextField(apiKey,{apiKey=it},label={Text("API key")},singleLine=true,visualTransformation=PasswordVisualTransformation())
+            Text("Gunakan provider OpenAI-compatible yang mendukung function/tool calling. API key disimpan terenkripsi di perangkat.",fontSize=11.sp,color=Color.Gray)
         } },
         confirmButton={TextButton(onClick={
             write("endpoint",endpoint);write("model",model);write("key",apiKey);settings=false
