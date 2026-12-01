@@ -52,9 +52,9 @@ private fun appendMarkdownInline(builder: androidx.compose.ui.text.AnnotatedStri
                 builder.pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
                 builder.append(token.removeSurrounding("**")); builder.pop()
             }
-            token.startsWith("\`") -> {
+            token.startsWith("`") -> {
                 builder.pushStyle(androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, background = androidx.compose.ui.graphics.Color(0xFF303942)))
-                builder.append(token.removeSurrounding("\`")); builder.pop()
+                builder.append(token.removeSurrounding("`")); builder.pop()
             }
             token.startsWith("*") -> {
                 builder.pushStyle(androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
@@ -72,7 +72,7 @@ private fun markdownText(source: String): androidx.compose.ui.text.AnnotatedStri
         val lines = source.lines()
         lines.forEachIndexed { index, raw ->
             val line = raw.trimEnd()
-            if (line.trimStart().startsWith("\`\`\`")) {
+            if (line.trimStart().startsWith("```")) {
                 inCode = !inCode
             } else if (inCode) {
                 pushStyle(androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, background = androidx.compose.ui.graphics.Color(0xFF202A32)))
