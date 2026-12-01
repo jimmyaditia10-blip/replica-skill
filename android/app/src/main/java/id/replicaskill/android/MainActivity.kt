@@ -195,6 +195,8 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
             question + "\n\nTwo PNG screenshots are attached in the app UI (original and clone). If relevant, call screenshot_diff; the app will inject the image bytes into the tool call."
         } else question
         messages.add(Msg("user", effectiveQuestion))
+        val conversationSnapshot = messages.toList()
+        val toolTranscript = mutableListOf<Msg>()
         busy = true
         error = ""
         scope.launch {
@@ -211,7 +213,7 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
                     val system = "You are the ${agent.title} agent in Replica Skill. Follow this skill specification carefully.\n\n${skillText}\n\nYou have six executable local tools: contrast_check, parity_score, listing_lint, brand_sweep, reviews_analyze, screenshot_diff. Use them when the user supplies the required input. Never fabricate results. If a tool needs files or data not supplied, ask for them rather than pretending. The six utilities are the original repository scripts. Respond in Indonesian unless asked otherwise. Respect clean-room rules: do not copy proprietary code, branding, private APIs, or assets."
                     val history = JSONArray()
                     history.put(JSONObject().put("role","system").put("content",system))
-                    messages.takeLast(40).forEach { m ->
+                    conversationSnapshot.takeLast(40).forEach { m ->
                         val item = JSONObject().put("role",m.role)
                         if (m.role == "tool") {
                             item.put("tool_call_id",m.toolCallId).put("name",m.toolName).put("content",m.content)
@@ -243,7 +245,7 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
                             break
                         }
                         history.put(JSONObject().put("role","assistant").put("content",if(contentText.isBlank()) JSONObject.NULL else contentText).put("tool_calls",calls))
-                        messages.add(Msg("assistant",contentText.ifBlank { "Menjalankan tool yang diminta…" },toolCalls=calls.toString()))
+                        toolTranscript.add(Msg("assistant",contentText.ifBlank { "Menjalankan tool yang diminta…" },toolCalls=calls.toString()))
                         for (i in 0 until calls.length()) {
                             val call = calls.getJSONObject(i)
                             val callId = call.getString("id")
@@ -265,13 +267,14 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
                             }
                             history.put(JSONObject().put("role","tool").put("tool_call_id",callId)
                                 .put("name",toolName).put("content",toolResult))
-                            messages.add(Msg("tool",toolResult,toolCallId=callId,toolName=toolName))
+                            toolTranscript.add(Msg("tool",toolResult,toolCallId=callId,toolName=toolName))
                         }
                         rounds++
                     }
                     if (finalText.isBlank()) finalText = "Batas pemanggilan tool tercapai. Lanjutkan dengan instruksi berikutnya."
                     finalText
                 }
+                messages.addAll(toolTranscript)
                 messages.add(Msg("assistant", answer))
             } catch (t: Throwable) { error = t.message ?: "Permintaan gagal." }
             finally { busy = false }
