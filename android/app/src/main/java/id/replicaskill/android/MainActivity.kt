@@ -49,6 +49,29 @@ private data class Msg(
 )
 private data class Agent(val id: String, val title: String, val summary: String)
 
+private fun restoreMessages(raw: String): List<Msg> = try {
+    val json = JSONArray(raw)
+    (0 until json.length()).map { i ->
+        val item = json.getJSONObject(i)
+        Msg(item.optString("role"), item.optString("content"),
+            item.optString("toolCalls").takeIf { it.isNotBlank() },
+            item.optString("toolCallId").takeIf { it.isNotBlank() },
+            item.optString("toolName").takeIf { it.isNotBlank() })
+    }
+} catch (_: Throwable) { emptyList() }
+
+private fun persistMessages(messages: List<Msg>): String {
+    val json = JSONArray()
+    messages.forEach { m ->
+        val item = JSONObject().put("role", m.role).put("content", m.content)
+        m.toolCalls?.let { item.put("toolCalls", it) }
+        m.toolCallId?.let { item.put("toolCallId", it) }
+        m.toolName?.let { item.put("toolName", it) }
+        json.put(item)
+    }
+    return json.toString()
+}
+
 private val agents = listOf(
     Agent("replica-recon","Recon","Petakan layar, fitur, alur, dan data aplikasi."),
     Agent("replica-architect","Architect","Rancang stack, database, dan API."),
@@ -124,7 +147,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ReplicaChat(read: (String,String)->String, write: (String,String)->Unit) {
     val scope = rememberCoroutineScope()
-    val messages = remember { mutableStateListOf<Msg>() }
+    val messages = remember { mutableStateListOf<Msg>().apply { addAll(restoreMessages(read("chat_history", "[]"))) } }
+    LaunchedEffect(messages.size) { write("chat_history", persistMessages(messages)) }
     var prompt by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(read("agent", "replica-recon")) }
     var expanded by remember { mutableStateOf(false) }
@@ -323,7 +347,6 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
                 Spacer(Modifier.height(16.dp))
                 Text("Agent aktif: " + agents.first { it.id == selected }.title + " · 6 tools lokal tersedia",
                     color=Color(0xFF9CC7FF),fontSize=11.sp)
-            }
             }
         } else {
             LazyColumn(Modifier.fillMaxSize().padding(pad).padding(12.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
