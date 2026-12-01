@@ -42,7 +42,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 private fun appendMarkdownInline(builder: androidx.compose.ui.text.AnnotatedString.Builder, line: String) {
-    val pattern = Regex("(\\*\\*[^*]+\\*\\*|\`[^\`]+\`|\\*[^*]+\\*)")
+    val pattern = Regex("""(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)""")
     var cursor = 0
     pattern.findAll(line).forEach { match ->
         builder.append(line.substring(cursor, match.range.first))
