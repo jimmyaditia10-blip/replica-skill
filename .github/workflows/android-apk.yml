@@ -6,6 +6,9 @@ on:
     paths:
       - "android/**"
       - ".github/workflows/android-apk.yml"
+concurrency:
+  group: replica-skill-android-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
