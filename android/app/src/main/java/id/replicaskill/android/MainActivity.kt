@@ -185,7 +185,7 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
                             break
                         }
                         history.put(JSONObject().put("role","assistant").put("content",if(contentText.isBlank()) JSONObject.NULL else contentText).put("tool_calls",calls))
-                        if (contentText.isNotBlank()) messages.add(Msg("assistant",contentText))
+                        messages.add(Msg("assistant",contentText.ifBlank { "Menjalankan tool yang diminta…" },toolCalls=calls.toString()))
                         for (i in 0 until calls.length()) {
                             val call = calls.getJSONObject(i)
                             val callId = call.getString("id")
