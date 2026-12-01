@@ -257,26 +257,29 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
     Scaffold(
         topBar = {
             TopAppBar(title = { Column {
-                Text("Replica Skill AI", fontWeight = FontWeight.Bold)
-                Text("11 agents · 6 executable tools", fontSize = 11.sp, color = Color.LightGray)
-            } }, actions = { IconButton(onClick = { settings = true }) { Icon(Icons.Default.Settings, "Pengaturan") } })
+                Text("Replica Skill", fontWeight = FontWeight.Bold)
+                Text(agents.first { it.id == selected }.title + " · AI assistant", fontSize = 11.sp, color = Color.LightGray)
+            } }, actions = {
+                Box {
+                    TextButton(onClick = { expanded = true }) { Text("Agent ▾") }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        agents.forEach { a -> DropdownMenuItem(text = { Column {
+                            Text(a.title, fontWeight = FontWeight.SemiBold)
+                            Text(a.summary, fontSize = 11.sp, color = Color.Gray)
+                        } }, onClick = { selected = a.id; write("agent",selected); expanded = false }) }
+                    }
+                }
+                TextButton(onClick = { messages.clear(); originalPng = ""; clonePng = ""; error = "" }) { Text("＋") }
+                IconButton(onClick = { settings = true }) { Icon(Icons.Default.Settings, "Pengaturan") }
+            })
         },
         bottomBar = {
             Column(Modifier.fillMaxWidth().background(Color(0xFF101418)).padding(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box {
-                        OutlinedButton(onClick = { expanded = true }) { Text(agents.first { it.id == selected }.title + "  ▾") }
-                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                            agents.forEach { a -> DropdownMenuItem(text = { Column {
-                                Text(a.title, fontWeight = FontWeight.SemiBold)
-                                Text(a.summary, fontSize = 11.sp, color = Color.Gray)
-                            } }, onClick = { selected = a.id; write("agent",selected); expanded = false }) }
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Text("Pilih agent", color = Color.Gray, fontSize = 11.sp)
+                if (originalPng.isNotBlank() || clonePng.isNotBlank()) {
+                    Text("Lampiran: " + (if (originalPng.isNotBlank()) "Original PNG " else "") +
+                        (if (clonePng.isNotBlank()) "Clone PNG" else ""), color = Color(0xFF9CC7FF), fontSize = 11.sp)
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(onClick = { originalPicker.launch("image/png") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
                         Text(if (originalPng.isBlank()) "＋ Original PNG" else "✓ Original", fontSize = 11.sp)
@@ -301,30 +304,51 @@ private fun ReplicaChat(read: (String,String)->String, write: (String,String)->U
         containerColor = Color(0xFF101418)
     ) { pad ->
         if (messages.isEmpty()) {
-            Column(Modifier.fillMaxSize().padding(pad).padding(22.dp), verticalArrangement=Arrangement.Center, horizontalAlignment=Alignment.CenterHorizontally) {
-                Text("11 AI AGENTS",fontSize=25.sp,fontWeight=FontWeight.Bold,color=Color.White)
-                Spacer(Modifier.height(10.dp))
-                Text("Pilih workflow, lalu berikan tugas. AI dapat memanggil enam utilitas Python asli dari repo.",color=Color.LightGray)
+            Column(Modifier.fillMaxSize().padding(pad).padding(horizontal = 22.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Halo, ada yang bisa saya bantu?",fontSize=24.sp,fontWeight=FontWeight.SemiBold,color=Color.White)
+                Spacer(Modifier.height(8.dp))
+                Text("Gunakan Replica Skill untuk merencanakan, membangun, menguji, dan meluncurkan aplikasi.",color=Color.LightGray,fontSize=14.sp)
+                Spacer(Modifier.height(22.dp))
+                listOf(
+                    "Analisis aplikasi dan petakan fiturnya",
+                    "Rancang UI modern untuk aplikasi saya",
+                    "Periksa kualitas dan bug pada proyek",
+                    "Bandingkan screenshot original dan clone"
+                ).forEach { suggestion ->
+                    OutlinedButton(onClick = { prompt = suggestion }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        shape = RoundedCornerShape(14.dp), contentPadding = PaddingValues(14.dp)) {
+                        Text(suggestion, color = Color(0xFFDCE7F2), fontSize = 13.sp)
+                    }
+                }
                 Spacer(Modifier.height(16.dp))
-                agents.forEach { Text("• ${it.title} — ${it.summary}",color=Color.Gray,fontSize=12.sp,modifier=Modifier.padding(2.dp)) }
-                Spacer(Modifier.height(12.dp))
-                Text("Tools: contrast · parity · listing · brand sweep · review analyzer · screenshot diff",color=Color(0xFF9CC7FF),fontSize=11.sp)
+                Text("Agent aktif: " + agents.first { it.id == selected }.title + " · 6 tools lokal tersedia",
+                    color=Color(0xFF9CC7FF),fontSize=11.sp)
+            }
             }
         } else {
             LazyColumn(Modifier.fillMaxSize().padding(pad).padding(12.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 items(messages) { m ->
                     val isUser = m.role == "user"
                     val isTool = m.role == "tool"
-                    Column(Modifier.fillMaxWidth().background(
-                        when { isUser -> Color(0xFF263B50); isTool -> Color(0xFF283329); else -> Color(0xFF1B2228) },
-                        RoundedCornerShape(16.dp)).padding(13.dp)) {
-                        Text(when { isUser -> "Kamu"; isTool -> "Tool dijalankan"; else -> "Replica AI" },
-                            color=if(isTool) Color(0xFFB8E6A3) else Color(0xFF9CC7FF),fontSize=11.sp,fontWeight=FontWeight.Bold)
-                        Spacer(Modifier.height(5.dp))
-                        Text(if(isTool) (m.toolName ?: "Tool") + "\n" + m.content else if(m.content.isBlank() && m.toolCalls != null) "Menjalankan tool…" else m.content,color=Color.White,fontSize=13.sp,lineHeight=18.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
+                        Column(Modifier.widthIn(max = 340.dp).fillMaxWidth(if (isUser) 0.88f else 1f)
+                            .background(
+                                when { isUser -> Color(0xFF263B50); isTool -> Color(0xFF202B25); else -> Color(0xFF192128) },
+                                RoundedCornerShape(if (isUser) 20.dp else 14.dp)).padding(14.dp)) {
+                            Text(when { isUser -> "Kamu"; isTool -> "HASIL TOOL · " + (m.toolName ?: "Tool"); else -> "REPLICA AI" },
+                                color=if(isTool) Color(0xFFB8E6A3) else Color(0xFF9CC7FF),fontSize=10.sp,fontWeight=FontWeight.Bold)
+                            Spacer(Modifier.height(6.dp))
+                            Text(if(isTool) m.content else if(m.content.isBlank() && m.toolCalls != null) "Sedang menjalankan tool…" else m.content,
+                                color=Color.White,fontSize=14.sp,lineHeight=21.sp)
+                        }
                     }
                 }
-                if(busy) item { Text("Agent sedang bekerja / menjalankan tool…",color=Color.LightGray) }
+                if(busy) item {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF9CC7FF))
+                        Text("Sedang berpikir…",color=Color.LightGray,fontSize=12.sp)
+                    }
+                }
             }
         }
     }
