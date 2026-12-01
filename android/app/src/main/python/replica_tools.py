@@ -47,7 +47,7 @@ def run_tool(name, arguments_json):
             import shutil; shutil.rmtree(root, ignore_errors=True)
     if name == "reviews_analyze":
         csv_path = _tmp(".csv", a["reviews_csv"])
-        themes_path = _tmp(".json", a.get("themes_json") or "{}")
+        themes_path = _tmp(".json", a.get("themes_json") or open(os.path.join(os.path.dirname(reviews.__file__), "themes.json"), encoding="utf-8").read())
         try:
             themes, req = reviews.load_themes(themes_path)
             rows, dropped, dupes = reviews.load_reviews(csv_path)
